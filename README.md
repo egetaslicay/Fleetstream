@@ -1,68 +1,88 @@
-# FleetStream: event-driven robotaxi dispatch in Go and Kafka
+# fleetstream
 
-FleetStream is a real-time fleet-operations backend for an autonomous ride-hailing service. It matches riders to vehicles, watches the health of every car, and re-plans on its own when a vehicle fails partway through a ride. All of this runs over Kafka.
+A dispatch backend for a robotaxi fleet, written in Go with Kafka. It assigns ride requests to cars, keeps track of which cars are healthy, and reassigns a ride if the car handling it breaks down.
 
-![ops console](docs/console.png)
+I built it to get hands-on with event-driven services in Go. There's a simulator that drives a fake fleet around Austin so you can watch the whole thing run.
 
-## Architecture
+![console](docs/console.png)
 
-```
- ┌──────────────┐  fleet.telemetry (key=vehicle)  ┌──────────────┐  ride.assignments (key=vehicle)
- │  vehicles /  │ ───────────────────────────────▶│  dispatcher  │ ───────────────────────┐
- │  simulator   │  ride.requests   (key=ride)     │  (matching + │  ride.events / fleet.alerts
- │              │ ───────────────────────────────▶│  health mon.)│ ──────────┐            │
- │              │  ride.events     (key=ride)     └──────────────┘           │            │
- │              │ ───────────────────────────────▶        ▲                  ▼            │
- │              │◀──────────────────────────────────────────────────────────────────────┘
- └──────────────┘                                          │         ┌──────────────┐
-                                                            └─────────│ ops gateway  │──▶ REST + SSE ──▶ console
-                                                POST /api/rides ─────▶│ (read model) │
-                                                                      └──────────────┘
-```
+## How it works
 
-| Topic | Key | Producer → Consumer |
-|---|---|---|
-| `fleet.telemetry` | vehicle_id | vehicles → dispatcher, gateway |
-| `ride.requests` | ride_id | rider app / API → dispatcher, gateway |
-| `ride.assignments` | vehicle_id | dispatcher → vehicles, gateway |
-| `ride.events` | ride_id | vehicles and dispatcher → dispatcher, gateway |
-| `fleet.alerts` | vehicle_id | dispatcher → gateway |
+Three services talk to each other only through Kafka topics:
 
-Each topic is keyed by entity, so every vehicle's or ride's events land on the same partition and stay in order. Each service has its own consumer group. A service commits an offset only after its handler has run, which gives at-least-once delivery, so every handler is **idempotent** (duplicate requests are dropped by `ride_id`).
+- **simulator**: pretends to be 40 cars and their riders. It sends car positions/battery every tick, creates ride requests, and drives cars to wherever the dispatcher tells them.
+- **dispatcher**: reads requests and telemetry, picks a car for each ride, and publishes the assignment. It also raises alerts when something looks wrong.
+- **gateway**: reads every topic, keeps a current view of the fleet in memory, and serves it to a web dashboard over Server-Sent Events.
 
-## What the dispatcher does
-- **Matching:** each rider gets the feasible vehicle with the lowest pickup ETA. A vehicle is feasible if it is idle, has a recent heartbeat, is not reserved for another ride, and has enough battery to finish the whole trip and still stay above a 10% reserve. It does this in about 130 µs per ride across 1,000 vehicles (`make bench`).
-- **No double-booking:** a vehicle is reserved locally as soon as it is assigned, before its telemetry catches up.
-- **Geofence (ODD):** requests outside the service area are rejected at once.
-- **Fault recovery:** if a vehicle faults before pickup, the ride goes back to the front of the queue and the next-best car takes it (up to `MaxAttempts`). If the rider is already on board, the dispatcher sends a critical `rider_stranded` alert to remote operations instead.
-- **Health monitoring:** it raises alerts for lost or restored heartbeats and for low battery, with hysteresis so the low-battery alert doesn't flap on and off. A ride that no vehicle picks up within the SLA is marked `unserved`.
+Topics:
 
-`dispatch.Engine` contains no I/O and takes its clock as a parameter, so it is fully unit-tested (`internal/dispatch/engine_test.go`). `dispatch.Service` is the thin layer that connects it to the bus.
+| topic | key | written by | read by |
+|---|---|---|---|
+| `fleet.telemetry` | vehicle id | simulator | dispatcher, gateway |
+| `ride.requests` | ride id | simulator, gateway API | dispatcher, gateway |
+| `ride.assignments` | vehicle id | dispatcher | simulator, gateway |
+| `ride.events` | ride id | simulator, dispatcher | dispatcher, gateway |
+| `fleet.alerts` | vehicle id | dispatcher | gateway |
 
-## Run it
+Messages are keyed by vehicle or ride so events for the same thing land on the same partition and stay in order. Offsets are committed after a message is handled, so a message can occasionally show up twice. The handlers are written to be fine with that (e.g. a repeated ride request with the same id is ignored).
+
+## Dispatch rules
+
+For each waiting ride, the dispatcher picks the car with the shortest estimated pickup time out of the cars that:
+
+- are idle and not already reserved for another ride
+- have sent a heartbeat in the last 5 seconds
+- have enough battery to get to the rider and finish the trip with at least 10% left
+
+Some other cases it handles:
+
+- Requests outside the service area get rejected right away.
+- If a car breaks down on the way to a pickup, the ride goes back to the front of the queue and gets a new car (up to 3 tries).
+- If it breaks down with the rider already in the car, it sends a critical alert instead, since someone has to go get them.
+- A ride nobody can take within 60 seconds is marked unserved.
+- Cars that stop reporting or run low on battery trigger alerts.
+
+The matching logic (`internal/dispatch/engine.go`) doesn't do any I/O and takes the current time as an argument, which made it easy to test. Matching one ride against 1,000 cars takes roughly 130µs.
+
+## Running it
+
+No Kafka needed for a quick look. This runs everything in one process with an in-memory queue:
 
 ```bash
-make run          # all services in one process on an in-memory bus → http://localhost:8080
-make up           # Kafka (KRaft) + dispatcher + simulator + gateway → :8080, Kafka UI → :8081
-make test         # race-enabled tests
+make run
 ```
 
-In the console you can click the map once to set a pickup and again to set the drop-off. **Demand surge ×10** sends a burst of ride requests.
+Then open http://localhost:8080. Click the map once for a pickup and again for a drop-off to request a ride, or hit "Demand surge" to send a bunch at once.
 
-## Layout
-```
-cmd/fleetstream      single binary; -role=simulator|dispatcher|gateway|all, -bus=memory|kafka
-internal/bus         Bus interface + Kafka (segmentio/kafka-go) and in-memory implementations
-internal/dispatch    matching engine, failure handling, tests + benchmark
-internal/sim         vehicle physics, battery and charging, Poisson demand around hotspots, fault injection
-internal/gateway     materialized read model, REST + SSE, embedded ops console
-internal/events      topic names and event schemas
+With real Kafka (needs Docker):
+
+```bash
+make up
 ```
 
-## Next steps
-- Use batch matching (Hungarian / min-cost flow) over a short window in place of greedy FIFO.
-- Add a geospatial index (H3 or geohash) so the matcher scans nearby vehicles, not the whole fleet.
-- Switch to Protobuf with a schema registry, and add a dead-letter topic for poison messages.
-- Partition the dispatcher by region, with one active owner per geofence shard.
-- Add an LLM ops copilot that summarizes an incident from `fleet.alerts` and drafts the operator's response.
-- Add Prometheus metrics and OpenTelemetry tracing across Kafka hops.
+This starts Kafka, each service in its own container, the dashboard on :8080 and Kafka UI on :8081.
+
+Tests:
+
+```bash
+make test
+```
+
+## Code layout
+
+```
+cmd/fleetstream     main binary, pick a service with -role
+internal/bus        small interface over Kafka, plus an in-memory version
+internal/dispatch   matching and failure handling, with tests
+internal/sim        fleet + rider simulator
+internal/gateway    API, SSE stream, dashboard
+internal/events     topic names and message types
+```
+
+## Things I'd like to add
+
+- Match rides in small batches instead of one at a time, to get better overall pickup times
+- A spatial index so the dispatcher doesn't check every car for every ride
+- Protobuf messages and a dead-letter topic
+- Splitting the dispatcher by region so it can scale out
+- Metrics and tracing
