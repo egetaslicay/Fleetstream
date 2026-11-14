@@ -16,9 +16,10 @@ const (
 	TopicAssignment  = "ride.assignments" // key: vehicle_id
 	TopicRideEvent   = "ride.events"      // key: ride_id
 	TopicAlert       = "fleet.alerts"     // key: vehicle_id
+	TopicIncident    = "ops.incidents"    // key: vehicle_id
 )
 
-var AllTopics = []string{TopicTelemetry, TopicRideRequest, TopicAssignment, TopicRideEvent, TopicAlert}
+var AllTopics = []string{TopicTelemetry, TopicRideRequest, TopicAssignment, TopicRideEvent, TopicAlert, TopicIncident}
 
 type VehicleState string
 
@@ -98,4 +99,21 @@ type Alert struct {
 	Severity  Severity  `json:"severity"`
 	Message   string    `json:"message"`
 	Timestamp time.Time `json:"ts"`
+}
+
+// Incident is the ops copilot's write-up of an alert: what happened, why it
+// matters, and what a remote operator should do next.
+type Incident struct {
+	ID               string    `json:"id"`
+	AlertKind        string    `json:"alert_kind"`
+	VehicleID        string    `json:"vehicle_id,omitempty"`
+	RideID           string    `json:"ride_id,omitempty"`
+	Severity         Severity  `json:"severity"`
+	Headline         string    `json:"headline"`
+	Summary          string    `json:"summary"`
+	Actions          []string  `json:"actions"`
+	SuggestedVehicle string    `json:"suggested_vehicle,omitempty"`
+	Source           string    `json:"source"` // "claude" or "rules"
+	LatencyMs        int64     `json:"latency_ms"`
+	Timestamp        time.Time `json:"ts"`
 }
