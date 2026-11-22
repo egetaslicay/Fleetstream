@@ -18,7 +18,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/anthropics/anthropic-sdk-go/v2"
 	"github.com/egetaslicay/fleetstream/internal/bus"
+	"github.com/egetaslicay/fleetstream/internal/copilot"
 	"github.com/egetaslicay/fleetstream/internal/dispatch"
 	"github.com/egetaslicay/fleetstream/internal/events"
 	"github.com/egetaslicay/fleetstream/internal/gateway"
@@ -26,13 +28,15 @@ import (
 )
 
 func main() {
-	role := flag.String("role", "all", "simulator | dispatcher | gateway | all")
+	role := flag.String("role", "all", "simulator | dispatcher | gateway | copilot | all")
 	busKind := flag.String("bus", "memory", "memory | kafka")
 	brokers := flag.String("brokers", env("KAFKA_BROKERS", "localhost:9092"), "comma-separated Kafka brokers")
 	addr := flag.String("addr", ":8080", "gateway listen address")
 	vehicles := flag.Int("vehicles", 40, "simulated fleet size")
 	rpm := flag.Float64("rpm", 45, "simulated ride requests per minute")
 	scale := flag.Float64("timescale", 10, "simulation speed-up")
+	copilotMode := flag.String("copilot", "auto", "incident summarizer: auto | claude | rules (auto uses Claude when ANTHROPIC_API_KEY is set)")
+	model := flag.String("model", env("COPILOT_MODEL", "claude-opus-5-5"), "Claude model for the copilot")
 	flag.Parse()
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
 
@@ -88,6 +92,15 @@ func main() {
 	if run("dispatcher") {
 		svc := &dispatch.Service{Bus: b, Engine: dispatch.NewEngine(dispatch.DefaultConfig())}
 		start("dispatcher", func() { svc.Run(ctx) })
+	}
+	if run("copilot") {
+		var sum copilot.Summarizer = copilot.Rules{}
+		if *copilotMode == "claude" || (*copilotMode == "auto" && os.Getenv("ANTHROPIC_API_KEY") != "") {
+			client := anthropic.NewClient() // reads ANTHROPIC_API_KEY
+			sum = &copilot.Claude{Client: &client, Model: *model}
+		}
+		svc := &copilot.Service{Bus: b, Summarizer: sum}
+		start("copilot", func() { svc.Run(ctx) })
 	}
 	if run("simulator") {
 		cfg := sim.DefaultConfig()
