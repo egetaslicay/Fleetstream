@@ -1,2 +1,5 @@
 /fleetstream
 *.test
+node_modules/
+internal/gateway/dist/*
+!internal/gateway/dist/.gitkeep

@@ -20,8 +20,11 @@ import (
 	"github.com/egetaslicay/fleetstream/internal/geo"
 )
 
-//go:embed web
-var webFS embed.FS
+// The React console is built into dist/app (see web/). dist/.gitkeep keeps
+// the embed valid before the first frontend build.
+//
+//go:embed all:dist
+var distFS embed.FS
 
 type Ride struct {
 	RideID      string            `json:"ride_id"`
@@ -50,11 +53,12 @@ type Stats struct {
 }
 
 type Snapshot struct {
-	Vehicles []events.Telemetry `json:"vehicles"`
-	Rides    []Ride             `json:"rides"`
-	Alerts   []events.Alert     `json:"alerts"`
-	Stats    Stats              `json:"stats"`
-	At       time.Time          `json:"at"`
+	Vehicles  []events.Telemetry `json:"vehicles"`
+	Rides     []Ride             `json:"rides"`
+	Alerts    []events.Alert     `json:"alerts"`
+	Incidents []events.Incident  `json:"incidents"`
+	Stats     Stats              `json:"stats"`
+	At        time.Time          `json:"at"`
 }
 
 type Gateway struct {
@@ -65,6 +69,7 @@ type Gateway struct {
 	vehicles   map[string]events.Telemetry
 	rides      map[string]*Ride
 	alerts     []events.Alert
+	incidents  []events.Incident
 	stats      Stats
 	etaSum     float64
 	assignLat  []float64 // ring buffer of request->assignment latency (ms)
@@ -157,6 +162,15 @@ func (g *Gateway) handle(_ context.Context, m bus.Message) error {
 		if len(g.alerts) > 60 {
 			g.alerts = g.alerts[:60]
 		}
+	case events.TopicIncident:
+		var inc events.Incident
+		if err := json.Unmarshal(m.Value, &inc); err != nil {
+			return err
+		}
+		g.incidents = append([]events.Incident{inc}, g.incidents...)
+		if len(g.incidents) > 20 {
+			g.incidents = g.incidents[:20]
+		}
 	}
 	return nil
 }
@@ -187,7 +201,7 @@ func (g *Gateway) janitor(ctx context.Context) {
 func (g *Gateway) Snapshot() Snapshot {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
-	s := Snapshot{At: time.Now(), Vehicles: []events.Telemetry{}, Rides: []Ride{}, Alerts: append([]events.Alert{}, g.alerts...), Stats: g.stats}
+	s := Snapshot{At: time.Now(), Vehicles: []events.Telemetry{}, Rides: []Ride{}, Alerts: append([]events.Alert{}, g.alerts...), Incidents: append([]events.Incident{}, g.incidents...), Stats: g.stats}
 	s.Stats.ByState = map[string]int{}
 	var batt float64
 	for _, v := range g.vehicles {
@@ -217,8 +231,7 @@ func (g *Gateway) Snapshot() Snapshot {
 
 func (g *Gateway) Handler() http.Handler {
 	mux := http.NewServeMux()
-	static, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /", http.FileServer(http.FS(static)))
+	mux.Handle("GET /", consoleHandler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /api/snapshot", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, g.Snapshot()) })
 	mux.HandleFunc("GET /api/stream", g.stream)
@@ -280,4 +293,18 @@ func (g *Gateway) requestRide(w http.ResponseWriter, r *http.Request) {
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// consoleHandler serves the built React app, or a hint if it hasn't been built.
+func consoleHandler() http.Handler {
+	app, err := fs.Sub(distFS, "dist/app")
+	if err == nil {
+		if _, err = fs.Stat(app, "index.html"); err == nil {
+			return http.FileServer(http.FS(app))
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<p style="font-family:sans-serif">Console not built yet. Run <code>make web</code> (or <code>cd web && npm run dev</code>). The API is up at <a href="/api/snapshot">/api/snapshot</a>.</p>`)
+	})
 }
