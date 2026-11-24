@@ -1,0 +1,55 @@
+:root {
+  --bg: #0b0d10; --panel: #12161b; --line: #1f262e; --txt: #e6edf3; --mute: #8b96a3;
+  --ok: #3fb950; --warn: #d29922; --blue: #58a6ff; --purple: #a371f7; --bad: #f85149;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--txt); font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-bottom: 1px solid var(--line); }
+header h1 { font-size: 15px; margin: 0; letter-spacing: .3px; }
+.sub { color: var(--mute); }
+.spacer { flex: 1; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+.dot.down { background: var(--bad); box-shadow: 0 0 8px var(--bad); }
+button { background: #1f6feb; color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; font-weight: 600; cursor: pointer; font: inherit; font-weight: 600; }
+button.ghost { background: transparent; border: 1px solid var(--line); color: var(--txt); }
+main { display: grid; grid-template-columns: 1fr 380px; gap: 14px; padding: 14px; height: calc(100vh - 53px); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.map { position: relative; }
+.map canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+.hint, .legend { position: absolute; left: 12px; background: #0b0d10cc; padding: 5px 9px; border-radius: 6px; font-size: 12px; }
+.hint { bottom: 10px; color: var(--mute); }
+.legend { top: 10px; display: flex; gap: 12px; }
+.legend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--c); }
+aside { display: flex; flex-direction: column; gap: 14px; min-height: 0; }
+.kpis-loading { padding: 16px; color: var(--mute); }
+.kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line); }
+.kpi { background: var(--panel); padding: 9px 12px; }
+.kpi b { display: block; font-size: 19px; font-variant-numeric: tabular-nums; }
+.kpi small { color: var(--mute); }
+.bar { display: flex; height: 8px; margin: 10px 12px; border-radius: 4px; overflow: hidden; background: var(--line); }
+.bar div { transition: width .4s; }
+.panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.panel h3 { margin: 0; padding: 10px 12px; font-size: 12px; text-transform: uppercase; letter-spacing: .8px; color: var(--mute); border-bottom: 1px solid var(--line); }
+.panel > ul { list-style: none; margin: 0; padding: 0; overflow: auto; flex: 1; }
+.panel > ul > li { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.copilot { flex: 1.4; }
+.empty { color: var(--mute); }
+i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.critical i { background: var(--bad); } .warning i { background: var(--warn); } .info i { background: var(--mute); }
+.incident-head { display: flex; align-items: center; gap: 8px; }
+.incident-head b { flex: 1; }
+.incident p { margin: 6px 0; color: #c9d1d9; }
+.incident ol { margin: 4px 0 8px; padding-left: 18px; color: #c9d1d9; }
+.incident ol li { margin: 2px 0; }
+.badge { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 2px 6px; border-radius: 4px; }
+.badge.claude { background: #d9775722; color: #e8916f; border: 1px solid #d9775766; }
+.badge.rules { background: #8b96a322; color: var(--mute); border: 1px solid #8b96a355; }
+.chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.chips em { margin-left: auto; }
+.chip { background: #58a6ff1a; color: var(--blue); border: 1px solid #58a6ff44; padding: 2px 8px; font-size: 11px; font-family: ui-monospace, monospace; }
+.chip.suggest { background: #3fb9501a; color: var(--ok); border-color: #3fb95055; }
+.alert { display: grid; grid-template-columns: 8px 1fr auto; gap: 8px; align-items: start; cursor: pointer; }
+.alert:hover { background: #ffffff06; }
+.alert i { margin-top: 5px; }
+em { color: var(--mute); font-style: normal; font-size: 11px; }
+code { color: var(--blue); }
