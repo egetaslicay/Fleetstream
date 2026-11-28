@@ -29,6 +29,13 @@ services:
     command: ["-role=simulator", "-bus=kafka", "-brokers=kafka:29092", "-vehicles=60", "-rpm=60"]
     depends_on: { kafka: { condition: service_healthy } }
 
+  copilot:
+    build: .
+    command: ["-role=copilot", "-bus=kafka", "-brokers=kafka:29092"]
+    environment:
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}   # optional; without it the copilot uses rule-based write-ups
+    depends_on: { kafka: { condition: service_healthy } }
+
   gateway:
     build: .
     command: ["-role=gateway", "-bus=kafka", "-brokers=kafka:29092", "-addr=:8080"]
